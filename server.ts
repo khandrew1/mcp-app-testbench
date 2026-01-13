@@ -74,10 +74,48 @@ export function createServer(): McpServer {
           _meta: {
             ui: {
               permissions: {
-                camera: {},
-                microphone: {},
                 geolocation: {},
                 clipboardWrite: {},
+              },
+            },
+          },
+        }],
+      };
+    },
+  );
+
+  // Permissions Test App (Camera & Microphone)
+  const permissionsTestResourceUri = "ui://permissions-test/permissions-test-app.html";
+
+  registerAppTool(server,
+    "permissions-test",
+    {
+      title: "Permissions Test (Camera & Microphone)",
+      description: "Test camera and microphone permissions",
+      inputSchema: {},
+      _meta: { [RESOURCE_URI_META_KEY]: permissionsTestResourceUri },
+    },
+    async (): Promise<CallToolResult> => {
+      return { content: [{ type: "text", text: "Permissions test initialized" }] };
+    },
+  );
+
+  registerAppResource(server,
+    permissionsTestResourceUri,
+    permissionsTestResourceUri,
+    { mimeType: RESOURCE_MIME_TYPE },
+    async (): Promise<ReadResourceResult> => {
+      const html = await fs.readFile(path.join(DIST_DIR, "permissions-test-app.html"), "utf-8");
+      return {
+        contents: [{
+          uri: permissionsTestResourceUri,
+          mimeType: RESOURCE_MIME_TYPE,
+          text: html,
+          _meta: {
+            ui: {
+              permissions: {
+                camera: {},
+                microphone: {},
               },
             },
           },

@@ -168,6 +168,7 @@ function RequestsTab({ app, hostContext }: RequestsTabProps) {
             <OpenLinkSection app={app} />
             <DisplayModeSection app={app} hostContext={hostContext} />
             <SizeChangedSection app={app} />
+            <PermissionsSection />
         </div>
     );
 }
@@ -403,6 +404,124 @@ function SizeChangedSection({ app }: { app: App }) {
                 <button onClick={handleSend}>Send</button>
             </div>
             {sent && <div className={`${styles.result} ${styles.success}`}>Sent!</div>}
+        </div>
+    );
+}
+
+function PermissionsSection() {
+    const [geolocationResult, setGeolocationResult] = useState<{ success: boolean; data: string } | null>(null);
+    const [clipboardResult, setClipboardResult] = useState<{ success: boolean; data: string } | null>(null);
+    const [clipboardText, setClipboardText] = useState("Hello from MCP App!");
+    const [isGettingLocation, setIsGettingLocation] = useState(false);
+
+    const handleGetGeolocation = async () => {
+        setIsGettingLocation(true);
+        setGeolocationResult(null);
+        try {
+            const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+                navigator.geolocation.getCurrentPosition(resolve, reject, {
+                    enableHighAccuracy: true,
+                    timeout: 10000,
+                    maximumAge: 0,
+                });
+            });
+
+            const data = {
+                latitude: position.coords.latitude,
+                longitude: position.coords.longitude,
+                accuracy: position.coords.accuracy,
+                altitude: position.coords.altitude,
+                heading: position.coords.heading,
+                speed: position.coords.speed,
+                timestamp: new Date(position.timestamp).toISOString(),
+            };
+
+            setGeolocationResult({
+                success: true,
+                data: JSON.stringify(data, null, 2),
+            });
+        } catch (err) {
+            setGeolocationResult({
+                success: false,
+                data: err instanceof Error ? err.message : String(err),
+            });
+        } finally {
+            setIsGettingLocation(false);
+        }
+    };
+
+    const handleWriteClipboard = async () => {
+        setClipboardResult(null);
+        try {
+            await navigator.clipboard.writeText(clipboardText);
+            setClipboardResult({
+                success: true,
+                data: "Text copied to clipboard!",
+            });
+        } catch (err) {
+            setClipboardResult({
+                success: false,
+                data: err instanceof Error ? err.message : String(err),
+            });
+        }
+    };
+
+    const handleReadClipboard = async () => {
+        setClipboardResult(null);
+        try {
+            const text = await navigator.clipboard.readText();
+            setClipboardResult({
+                success: true,
+                data: `Clipboard content: "${text}"`,
+            });
+        } catch (err) {
+            setClipboardResult({
+                success: false,
+                data: err instanceof Error ? err.message : String(err),
+            });
+        }
+    };
+
+    return (
+        <div className={styles.section}>
+            <h3>Permissions Tests</h3>
+            
+            <div style={{ marginBottom: "1.5rem" }}>
+                <h4 style={{ fontSize: "0.875rem", fontWeight: 600, marginBottom: "0.5rem" }}>Geolocation</h4>
+                <div className={styles.row}>
+                    <button onClick={handleGetGeolocation} disabled={isGettingLocation}>
+                        {isGettingLocation ? "Getting Location..." : "Get Location"}
+                    </button>
+                </div>
+                {geolocationResult && (
+                    <div className={`${styles.result} ${geolocationResult.success ? styles.success : styles.error}`}>
+                        <pre style={{ margin: 0, fontSize: "0.75rem", whiteSpace: "pre-wrap" }}>
+                            {geolocationResult.data}
+                        </pre>
+                    </div>
+                )}
+            </div>
+
+            <div>
+                <h4 style={{ fontSize: "0.875rem", fontWeight: 600, marginBottom: "0.5rem" }}>Clipboard</h4>
+                <div className={styles.row}>
+                    <input
+                        type="text"
+                        placeholder="Text to copy"
+                        value={clipboardText}
+                        onChange={(e) => setClipboardText(e.target.value)}
+                    />
+                </div>
+                <div className={styles.buttonRow}>
+                    <button onClick={handleWriteClipboard}>Write to Clipboard</button>
+                    <button onClick={handleReadClipboard}>Read from Clipboard</button>
+                </div>
+                {clipboardResult && (
+                    <div className={`${styles.result} ${clipboardResult.success ? styles.success : styles.error}`}>
+                        {clipboardResult.data}
+                    </div>
+                )}
+            </div>
         </div>
     );
 }

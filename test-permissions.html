@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Permission Policy Test</title>
+</head>
+<body>
+    <h1>Testing different allow attribute formats</h1>
+    
+    <h2>Format 1: Semicolon-space separated</h2>
+    <iframe id="test1" sandbox="allow-scripts allow-same-origin" allow="camera; microphone" style="border: 1px solid red; width: 300px; height: 200px;"></iframe>
+    
+    <h2>Format 2: Space separated</h2>
+    <iframe id="test2" sandbox="allow-scripts allow-same-origin" allow="camera microphone" style="border: 1px solid green; width: 300px; height: 200px;"></iframe>
+    
+    <h2>Format 3: With origin</h2>
+    <iframe id="test3" sandbox="allow-scripts allow-same-origin" allow="camera 'self'; microphone 'self'" style="border: 1px solid blue; width: 300px; height: 200px;"></iframe>
+    
+    <script>
+        const testHTML = `
+            <!DOCTYPE html>
+            <html>
+            <body>
+                <h3>Test Camera</h3>
+                <button onclick="testCamera()">Test Camera Access</button>
+                <div id="result"></div>
+                <script>
+                async function testCamera() {
+                    try {
+                        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+                        document.getElementById('result').innerHTML = '<span style="color: green;">✓ Success!</span>';
+                        stream.getTracks().forEach(track => track.stop());
+                    } catch (err) {
+                        document.getElementById('result').innerHTML = '<span style="color: red;">✗ ' + err.message + '</span>';
+                    }
+                }
+                <\/script>
+            </body>
+            </html>
+        `;
+        
+        document.getElementById('test1').srcdoc = testHTML;
+        document.getElementById('test2').srcdoc = testHTML;
+        document.getElementById('test3').srcdoc = testHTML;
+    </script>
+</body>
+</html>
