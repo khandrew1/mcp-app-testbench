@@ -1,0 +1,589 @@
+/**
+ * @file MCP App Test Bench - Interactive testing for MCP App Spec functions.
+ */
+import type { App, McpUiHostContext } from "@modelcontextprotocol/ext-apps";
+import { useApp } from "@modelcontextprotocol/ext-apps/react";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { StrictMode, useCallback, useEffect, useState, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import styles from "./testbench-app.module.css";
+
+const IMPLEMENTATION = { name: "MCP App Test Bench", version: "1.0.0" };
+
+type LogEntry = {
+    id: number;
+    time: string;
+    method: string;
+    data: unknown;
+};
+
+type TabId = "requests" | "notifications" | "context";
+
+function TestBenchApp() {
+    const [logs, setLogs] = useState<LogEntry[]>([]);
+    const [toolResult, setToolResult] = useState<CallToolResult | null>(null);
+    const [hostContext, setHostContext] = useState<McpUiHostContext | undefined>();
+    const logIdRef = useRef(0);
+
+    const addLog = useCallback((method: string, data: unknown) => {
+        const entry: LogEntry = {
+            id: logIdRef.current++,
+            time: new Date().toLocaleTimeString(),
+            method,
+            data,
+        };
+        setLogs((prev) => [entry, ...prev].slice(0, 100));
+    }, []);
+
+    const { app, error } = useApp({
+        appInfo: IMPLEMENTATION,
+        capabilities: {},
+        onAppCreated: (app) => {
+            app.onteardown = async (params) => {
+                addLog("teardown", params);
+                return {};
+            };
+            app.ontoolinput = async (input) => {
+                addLog("tool-input", input);
+            };
+            app.ontoolinputpartial = async (input) => {
+                addLog("tool-input-partial", input);
+            };
+            app.ontoolresult = async (result) => {
+                addLog("tool-result", result);
+                setToolResult(result);
+            };
+            app.ontoolcancelled = async (params) => {
+                addLog("tool-cancelled", params);
+            };
+            app.onhostcontextchanged = (params) => {
+                addLog("host-context-changed", params);
+                setHostContext((prev) => ({ ...prev, ...params }));
+            };
+            app.onerror = (err) => {
+                addLog("error", err);
+            };
+        },
+    });
+
+    useEffect(() => {
+        if (app) {
+            setHostContext(app.getHostContext());
+        }
+    }, [app]);
+
+    if (error) {
+        return (
+            <main className={styles.container}>
+                <div className={styles.header}>
+                    <h2>MCP App Test Bench</h2>
+                    <span className={`${styles.badge} ${styles.error}`}>Error</span>
+                </div>
+                <div className={`${styles.result} ${styles.error}`}>{error.message}</div>
+            </main>
+        );
+    }
+
+    if (!app) {
+        return (
+            <main className={styles.container}>
+                <div className={styles.header}>
+                    <h2>MCP App Test Bench</h2>
+                </div>
+                <div>Connecting...</div>
+            </main>
+        );
+    }
+
+    return (
+        <TestBenchInner
+            app={app}
+            logs={logs}
+            clearLogs={() => setLogs([])}
+            hostContext={hostContext}
+            toolResult={toolResult}
+        />
+    );
+}
+
+interface TestBenchInnerProps {
+    app: App;
+    logs: LogEntry[];
+    clearLogs: () => void;
+    hostContext?: McpUiHostContext;
+    toolResult: CallToolResult | null;
+}
+
+function TestBenchInner({ app, logs, clearLogs, hostContext }: TestBenchInnerProps) {
+    const [activeTab, setActiveTab] = useState<TabId>("requests");
+
+    return (
+        <main className={styles.container}>
+            <div className={styles.header}>
+                <h2>MCP App Test Bench</h2>
+                <span className={`${styles.badge} ${styles.connected}`}>Connected</span>
+            </div>
+
+            <div className={styles.tabs}>
+                <button
+                    className={`${styles.tab} ${activeTab === "requests" ? styles.active : ""}`}
+                    onClick={() => setActiveTab("requests")}
+                >
+                    Requests
+                </button>
+                <button
+                    className={`${styles.tab} ${activeTab === "notifications" ? styles.active : ""}`}
+                    onClick={() => setActiveTab("notifications")}
+                >
+                    Notifications ({logs.length})
+                </button>
+                <button
+                    className={`${styles.tab} ${activeTab === "context" ? styles.active : ""}`}
+                    onClick={() => setActiveTab("context")}
+                >
+                    Context
+                </button>
+            </div>
+
+            {activeTab === "requests" && <RequestsTab app={app} hostContext={hostContext} />}
+            {activeTab === "notifications" && <NotificationsTab logs={logs} clearLogs={clearLogs} />}
+            {activeTab === "context" && <ContextTab app={app} hostContext={hostContext} />}
+        </main>
+    );
+}
+
+// ============= REQUESTS TAB =============
+
+interface RequestsTabProps {
+    app: App;
+    hostContext?: McpUiHostContext;
+}
+
+function RequestsTab({ app, hostContext }: RequestsTabProps) {
+    return (
+        <div className={styles.col}>
+            <CallToolSection app={app} />
+            <SendMessageSection app={app} />
+            <SendLogSection app={app} />
+            <OpenLinkSection app={app} />
+            <DisplayModeSection app={app} hostContext={hostContext} />
+            <SizeChangedSection app={app} />
+        </div>
+    );
+}
+
+function CallToolSection({ app }: { app: App }) {
+    const [toolName, setToolName] = useState("get-time");
+    const [toolArgs, setToolArgs] = useState("{}");
+    const [result, setResult] = useState<{ success: boolean; data: string } | null>(null);
+
+    const handleCall = async () => {
+        try {
+            const args = JSON.parse(toolArgs);
+            const res = await app.callServerTool({ name: toolName, arguments: args });
+            setResult({ success: !res.isError, data: JSON.stringify(res, null, 2) });
+        } catch (e) {
+            setResult({ success: false, data: String(e) });
+        }
+    };
+
+    return (
+        <div className={styles.section}>
+            <h3>callServerTool</h3>
+            <div className={styles.row}>
+                <input
+                    type="text"
+                    placeholder="Tool name"
+                    value={toolName}
+                    onChange={(e) => setToolName(e.target.value)}
+                />
+            </div>
+            <div className={styles.row}>
+                <textarea
+                    placeholder='{"key": "value"}'
+                    value={toolArgs}
+                    onChange={(e) => setToolArgs(e.target.value)}
+                />
+            </div>
+            <div className={styles.row}>
+                <button onClick={handleCall}>Call Tool</button>
+            </div>
+            {result && (
+                <div className={`${styles.result} ${result.success ? styles.success : styles.error}`}>
+                    {result.data}
+                </div>
+            )}
+        </div>
+    );
+}
+
+function SendMessageSection({ app }: { app: App }) {
+    const [text, setText] = useState("Hello from Test Bench!");
+    const [result, setResult] = useState<{ success: boolean; data: string } | null>(null);
+
+    const handleSend = async () => {
+        try {
+            const res = await app.sendMessage({
+                role: "user",
+                content: [{ type: "text", text }],
+            }, { signal: AbortSignal.timeout(5000) });
+            setResult({ success: !res.isError, data: res.isError ? "Rejected" : "Accepted" });
+        } catch (e) {
+            setResult({ success: false, data: String(e) });
+        }
+    };
+
+    return (
+        <div className={styles.section}>
+            <h3>sendMessage</h3>
+            <div className={styles.row}>
+                <textarea
+                    placeholder="Message text"
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                />
+            </div>
+            <div className={styles.row}>
+                <button onClick={handleSend}>Send Message</button>
+            </div>
+            {result && (
+                <div className={`${styles.result} ${result.success ? styles.success : styles.error}`}>
+                    {result.data}
+                </div>
+            )}
+        </div>
+    );
+}
+
+function SendLogSection({ app }: { app: App }) {
+    const [text, setText] = useState("Test log message");
+    const [level, setLevel] = useState<"debug" | "info" | "notice" | "warning" | "error" | "critical" | "alert" | "emergency">("info");
+    const [sent, setSent] = useState(false);
+
+    const handleSend = async () => {
+        await app.sendLog({ level, data: text });
+        setSent(true);
+        setTimeout(() => setSent(false), 1500);
+    };
+
+    return (
+        <div className={styles.section}>
+            <h3>sendLog</h3>
+            <div className={styles.row}>
+                <select value={level} onChange={(e) => setLevel(e.target.value as typeof level)}>
+                    <option value="debug">debug</option>
+                    <option value="info">info</option>
+                    <option value="notice">notice</option>
+                    <option value="warning">warning</option>
+                    <option value="error">error</option>
+                    <option value="critical">critical</option>
+                    <option value="alert">alert</option>
+                    <option value="emergency">emergency</option>
+                </select>
+                <input
+                    type="text"
+                    placeholder="Log message"
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                />
+                <button onClick={handleSend}>Send</button>
+            </div>
+            {sent && <div className={`${styles.result} ${styles.success}`}>Sent!</div>}
+        </div>
+    );
+}
+
+function OpenLinkSection({ app }: { app: App }) {
+    const [url, setUrl] = useState("https://modelcontextprotocol.io/");
+    const [result, setResult] = useState<{ success: boolean; data: string } | null>(null);
+
+    const handleOpen = async () => {
+        try {
+            const res = await app.openLink({ url });
+            setResult({ success: !res.isError, data: res.isError ? "Rejected" : "Opened" });
+        } catch (e) {
+            setResult({ success: false, data: String(e) });
+        }
+    };
+
+    return (
+        <div className={styles.section}>
+            <h3>openLink</h3>
+            <div className={styles.row}>
+                <input
+                    type="url"
+                    placeholder="URL to open"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                />
+                <button onClick={handleOpen}>Open</button>
+            </div>
+            {result && (
+                <div className={`${styles.result} ${result.success ? styles.success : styles.error}`}>
+                    {result.data}
+                </div>
+            )}
+        </div>
+    );
+}
+
+function DisplayModeSection({ app, hostContext }: { app: App; hostContext?: McpUiHostContext }) {
+    const [result, setResult] = useState<{ success: boolean; data: string } | null>(null);
+    const availableModes = hostContext?.availableDisplayModes ?? [];
+    const currentMode = hostContext?.displayMode ?? "unknown";
+
+    const handleRequest = async (mode: "inline" | "fullscreen" | "pip") => {
+        try {
+            const res = await app.requestDisplayMode({ mode });
+            setResult({ success: true, data: `Mode set to: ${res.mode}` });
+        } catch (e) {
+            setResult({ success: false, data: String(e) });
+        }
+    };
+
+    return (
+        <div className={styles.section}>
+            <h3>requestDisplayMode</h3>
+            <div style={{ fontSize: "0.75rem", color: "#6b7280", marginBottom: "0.5rem" }}>
+                Current: <strong>{currentMode}</strong> | Available: {availableModes.join(", ") || "none"}
+            </div>
+            <div className={styles.buttonRow}>
+                <button onClick={() => handleRequest("inline")} disabled={!availableModes.includes("inline")}>
+                    Inline
+                </button>
+                <button onClick={() => handleRequest("fullscreen")} disabled={!availableModes.includes("fullscreen")}>
+                    Fullscreen
+                </button>
+                <button onClick={() => handleRequest("pip")} disabled={!availableModes.includes("pip")}>
+                    PiP
+                </button>
+            </div>
+            {result && (
+                <div className={`${styles.result} ${result.success ? styles.success : styles.error}`}>
+                    {result.data}
+                </div>
+            )}
+        </div>
+    );
+}
+
+function SizeChangedSection({ app }: { app: App }) {
+    const [width, setWidth] = useState("400");
+    const [height, setHeight] = useState("300");
+    const [sent, setSent] = useState(false);
+
+    const handleSend = async () => {
+        await app.sendSizeChanged({
+            width: parseInt(width, 10) || undefined,
+            height: parseInt(height, 10) || undefined,
+        });
+        setSent(true);
+        setTimeout(() => setSent(false), 1500);
+    };
+
+    return (
+        <div className={styles.section}>
+            <h3>sendSizeChanged</h3>
+            <div className={styles.row}>
+                <input
+                    type="number"
+                    placeholder="Width"
+                    value={width}
+                    onChange={(e) => setWidth(e.target.value)}
+                    style={{ width: "80px" }}
+                />
+                <span>×</span>
+                <input
+                    type="number"
+                    placeholder="Height"
+                    value={height}
+                    onChange={(e) => setHeight(e.target.value)}
+                    style={{ width: "80px" }}
+                />
+                <button onClick={handleSend}>Send</button>
+            </div>
+            {sent && <div className={`${styles.result} ${styles.success}`}>Sent!</div>}
+        </div>
+    );
+}
+
+// ============= NOTIFICATIONS TAB =============
+
+interface NotificationsTabProps {
+    logs: LogEntry[];
+    clearLogs: () => void;
+}
+
+function NotificationsTab({ logs, clearLogs }: NotificationsTabProps) {
+    const getMethodClass = (method: string): string => {
+        if (method.includes("input")) return styles.input;
+        if (method.includes("result")) return styles.result;
+        if (method.includes("cancelled")) return styles.cancelled;
+        if (method.includes("context")) return styles.context;
+        if (method.includes("teardown")) return styles.teardown;
+        return "";
+    };
+
+    return (
+        <div className={styles.section}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
+                <h3 style={{ margin: 0 }}>Incoming Notifications</h3>
+                <button className={styles.secondary} onClick={clearLogs} style={{ padding: "0.25rem 0.5rem", fontSize: "0.75rem" }}>
+                    Clear
+                </button>
+            </div>
+            <div className={styles.log}>
+                {logs.length === 0 ? (
+                    <div className={styles.logEmpty}>No notifications received yet</div>
+                ) : (
+                    logs.map((entry) => (
+                        <div key={entry.id} className={styles.logEntry}>
+                            <span className={styles.logTime}>{entry.time}</span>
+                            <span className={`${styles.logMethod} ${getMethodClass(entry.method)}`}>
+                                {entry.method}
+                            </span>
+                            <span className={styles.logData}>
+                                {typeof entry.data === "object" ? JSON.stringify(entry.data) : String(entry.data)}
+                            </span>
+                        </div>
+                    ))
+                )}
+            </div>
+        </div>
+    );
+}
+
+// ============= CONTEXT TAB =============
+
+interface ContextTabProps {
+    app: App;
+    hostContext?: McpUiHostContext;
+}
+
+function ContextTab({ app, hostContext }: ContextTabProps) {
+    const hostCapabilities = app.getHostCapabilities();
+    if (!hostContext) {
+        return (
+            <div className={styles.section}>
+                <h3>Host Context</h3>
+                <div className={styles.logEmpty}>No context available</div>
+            </div>
+        );
+    }
+
+    const { toolInfo, theme, displayMode, availableDisplayModes, containerDimensions, locale, timeZone, platform, deviceCapabilities, safeAreaInsets, styles: hostStyles, ...rest } = hostContext;
+
+    return (
+        <div className={styles.col}>
+            <div className={styles.section}>
+                <h3>Host Capabilities</h3>
+                <pre style={{ fontSize: "11px", margin: 0, overflow: "auto", background: "white", padding: "0.5rem", borderRadius: "4px" }}>
+                    {JSON.stringify(hostCapabilities, null, 2) ?? "—"}
+                </pre>
+            </div>
+
+            <div className={styles.section}>
+                <h3>Environment</h3>
+                <dl className={styles.contextGrid}>
+                    <dt>Theme</dt>
+                    <dd>{theme ?? "—"}</dd>
+                    <dt>Display Mode</dt>
+                    <dd>{displayMode ?? "—"}</dd>
+                    <dt>Available Modes</dt>
+                    <dd>{availableDisplayModes?.join(", ") ?? "—"}</dd>
+                    <dt>Locale</dt>
+                    <dd>{locale ?? "—"}</dd>
+                    <dt>Timezone</dt>
+                    <dd>{timeZone ?? "—"}</dd>
+                    <dt>Platform</dt>
+                    <dd>{platform ?? "—"}</dd>
+                </dl>
+            </div>
+
+            <div className={styles.section}>
+                <h3>Container Dimensions</h3>
+                <dl className={styles.contextGrid}>
+                    {"width" in (containerDimensions ?? {}) && (
+                        <>
+                            <dt>Width</dt>
+                            <dd>{String((containerDimensions as Record<string, unknown>).width)}px</dd>
+                        </>
+                    )}
+                    {"maxWidth" in (containerDimensions ?? {}) && (
+                        <>
+                            <dt>Max Width</dt>
+                            <dd>{String((containerDimensions as Record<string, unknown>).maxWidth)}px</dd>
+                        </>
+                    )}
+                    {"height" in (containerDimensions ?? {}) && (
+                        <>
+                            <dt>Height</dt>
+                            <dd>{String((containerDimensions as Record<string, unknown>).height)}px</dd>
+                        </>
+                    )}
+                    {"maxHeight" in (containerDimensions ?? {}) && (
+                        <>
+                            <dt>Max Height</dt>
+                            <dd>{String((containerDimensions as Record<string, unknown>).maxHeight)}px</dd>
+                        </>
+                    )}
+                </dl>
+            </div>
+
+            <div className={styles.section}>
+                <h3>Device Capabilities</h3>
+                <dl className={styles.contextGrid}>
+                    <dt>Touch</dt>
+                    <dd>{deviceCapabilities?.touch != null ? String(deviceCapabilities.touch) : "—"}</dd>
+                    <dt>Hover</dt>
+                    <dd>{deviceCapabilities?.hover != null ? String(deviceCapabilities.hover) : "—"}</dd>
+                </dl>
+            </div>
+
+            {safeAreaInsets && (
+                <div className={styles.section}>
+                    <h3>Safe Area Insets</h3>
+                    <dl className={styles.contextGrid}>
+                        <dt>Top</dt>
+                        <dd>{safeAreaInsets.top}px</dd>
+                        <dt>Right</dt>
+                        <dd>{safeAreaInsets.right}px</dd>
+                        <dt>Bottom</dt>
+                        <dd>{safeAreaInsets.bottom}px</dd>
+                        <dt>Left</dt>
+                        <dd>{safeAreaInsets.left}px</dd>
+                    </dl>
+                </div>
+            )}
+
+            {toolInfo && (
+                <div className={styles.section}>
+                    <h3>Tool Info</h3>
+                    <dl className={styles.contextGrid}>
+                        <dt>Tool Name</dt>
+                        <dd>{toolInfo.tool.name}</dd>
+                        <dt>Description</dt>
+                        <dd>{toolInfo.tool.description ?? "—"}</dd>
+                    </dl>
+                </div>
+            )}
+
+            {Object.keys(rest).length > 0 && (
+                <div className={styles.section}>
+                    <h3>Other Context</h3>
+                    <pre style={{ fontSize: "11px", margin: 0, overflow: "auto" }}>
+                        {JSON.stringify(rest, null, 2)}
+                    </pre>
+                </div>
+            )}
+        </div>
+    );
+}
+
+// ============= RENDER =============
+
+createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+        <TestBenchApp />
+    </StrictMode>,
+);
