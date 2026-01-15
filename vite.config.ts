@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import path from "node:path";
 import react from "@vitejs/plugin-react";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
@@ -8,8 +9,12 @@ if (!INPUT) {
 }
 
 const isDevelopment = process.env.NODE_ENV === "development";
+const projectRoot = process.cwd();
+const inputPath = path.resolve(projectRoot, INPUT);
+const inputDir = path.dirname(inputPath);
 
 export default defineConfig({
+  root: inputDir,
   plugins: [react(), viteSingleFile()],
   build: {
     sourcemap: isDevelopment ? "inline" : undefined,
@@ -17,9 +22,9 @@ export default defineConfig({
     minify: !isDevelopment,
 
     rollupOptions: {
-      input: INPUT,
+      input: inputPath,
     },
-    outDir: "dist",
+    outDir: path.resolve(projectRoot, "dist"),
     emptyOutDir: false,
   },
 });

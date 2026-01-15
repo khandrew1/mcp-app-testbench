@@ -1,0 +1,5 @@
+# Ignore source files to prevent double builds
+src/
+node_modules/
+.git/
+*.md

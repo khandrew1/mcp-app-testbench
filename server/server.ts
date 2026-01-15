@@ -1,17 +1,29 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
-import fs from "node:fs/promises";
-import path from "node:path";
 import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE, RESOURCE_URI_META_KEY } from "@modelcontextprotocol/ext-apps/server";
-import { startServer } from "./server-utils.js";
+import { createMcpHandler } from 'agents/mcp';
 
-const DIST_DIR = path.join(import.meta.dirname, "dist");
+type AssetsEnv = Env & {
+  ASSETS: {
+    fetch: typeof fetch;
+  }
+}
+
+/**
+ * Helper function to fetch HTML from the ASSETS binding
+ */
+async function fetchHtmlFromAssets(env: AssetsEnv, filename: string): Promise<string> {
+  const response = await env.ASSETS.fetch(new Request(`http://dummy/${filename}`));
+  if (!response.ok) {
+    throw new Error(`Failed to fetch ${filename}: ${response.statusText}`);
+  }
+  return await response.text();
+}
 
 /**
  * Creates a new MCP server instance with tools and resources registered.
  */
-export function createServer(): McpServer {
+export function createServer(env: AssetsEnv): McpServer {
   const server = new McpServer({
     name: "Basic MCP App Server (React)",
     version: "1.0.0",
@@ -37,7 +49,7 @@ export function createServer(): McpServer {
     resourceUri,
     { mimeType: RESOURCE_MIME_TYPE },
     async (): Promise<ReadResourceResult> => {
-      const html = await fs.readFile(path.join(DIST_DIR, "mcp-app.html"), "utf-8");
+      const html = await fetchHtmlFromAssets(env, "mcp-app.html");
       return {
         contents: [{ uri: resourceUri, mimeType: RESOURCE_MIME_TYPE, text: html }],
       };
@@ -65,7 +77,7 @@ export function createServer(): McpServer {
     testbenchResourceUri,
     { mimeType: RESOURCE_MIME_TYPE },
     async (): Promise<ReadResourceResult> => {
-      const html = await fs.readFile(path.join(DIST_DIR, "testbench-app.html"), "utf-8");
+      const html = await fetchHtmlFromAssets(env, "testbench-app.html");
       return {
         contents: [{
           uri: testbenchResourceUri,
@@ -222,7 +234,7 @@ export function createServer(): McpServer {
     permissionsTestResourceUri,
     { mimeType: RESOURCE_MIME_TYPE },
     async (): Promise<ReadResourceResult> => {
-      const html = await fs.readFile(path.join(DIST_DIR, "permissions-test-app.html"), "utf-8");
+      const html = await fetchHtmlFromAssets(env, "permissions-test-app.html");
       return {
         contents: [{
           uri: permissionsTestResourceUri,
@@ -262,7 +274,7 @@ export function createServer(): McpServer {
     cspTestResourceUri,
     { mimeType: RESOURCE_MIME_TYPE },
     async (): Promise<ReadResourceResult> => {
-      const html = await fs.readFile(path.join(DIST_DIR, "csp-test-app.html"), "utf-8");
+      const html = await fetchHtmlFromAssets(env, "csp-test-app.html");
       return {
         contents: [{
           uri: cspTestResourceUri,
@@ -289,16 +301,32 @@ export function createServer(): McpServer {
   return server;
 }
 
-async function main() {
-  if (process.argv.includes("--stdio")) {
-    await createServer().connect(new StdioServerTransport());
-  } else {
-    const port = parseInt(process.env.PORT ?? "3001", 10);
-    await startServer(createServer, { port, name: "Basic MCP App Server (React)" });
-  }
-}
+// async function main() {
+//   if (process.argv.includes("--stdio")) {
+//     await createServer().connect(new StdioServerTransport());
+//   } else {
+//     const port = parseInt(process.env.PORT ?? "3001", 10);
+//     await startServer(createServer, { port, name: "Basic MCP App Server (React)" });
+//   }
+// }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+// main().catch((e) => {
+//   console.error(e);
+//   process.exit(1);
+// });
+
+export default {
+  fetch: async (request: Request, env: Env, ctx: ExecutionContext) => {
+    const assetsEnv = env as AssetsEnv;
+    const server = createServer(assetsEnv);
+    const handler = createMcpHandler(server);
+
+    const url = new URL(request.url);
+
+    if (url.pathname === "/mcp") {
+      return handler(request, env, ctx);
+    }
+    
+    return assetsEnv.ASSETS.fetch(request);
+  },
+}
