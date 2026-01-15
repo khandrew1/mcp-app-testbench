@@ -14,7 +14,7 @@ An MCP App example with a React UI.
 ## Key Files
 
 - [`server.ts`](server.ts) - MCP server with tool and resource registration
-- [`mcp-app.html`](mcp-app.html) / [`src/mcp-app.tsx`](src/mcp-app.tsx) - React UI using `useApp()` hook
+- [`src/mcp-app.html`](src/mcp-app.html) / [`src/mcp-app.tsx`](src/mcp-app.tsx) - React UI using `useApp()` hook
 
 ## Getting Started
 

@@ -176,6 +176,6 @@ These tests implement the permissions system defined in SEP-1865, specifically:
 
 - `/src/permissions-test-app.tsx` - Camera/microphone test app
 - `/src/permissions-test-app.module.css` - Styles for permissions test
-- `/permissions-test-app.html` - HTML entry point
+- `/src/permissions-test-app.html` - HTML entry point
 - `/src/testbench-app.tsx` - Enhanced with geolocation and clipboard tests
 - `/server.ts` - Updated with permissions metadata
