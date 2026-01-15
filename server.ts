@@ -84,6 +84,123 @@ export function createServer(): McpServer {
     },
   );
 
+  // Visibility Test Tools
+  // Tool 1: Default visibility (both model and app can access)
+  registerAppTool(server,
+    "visibility-test-default",
+    {
+      title: "Visibility Test - Default",
+      description: "Test default visibility (both model and app can access)",
+      inputSchema: {},
+      _meta: {
+        ui: {
+          resourceUri: testbenchResourceUri,
+        },
+      },
+    },
+    async (): Promise<CallToolResult> => {
+      return {
+        content: [{ type: "text", text: "Default visibility tool called" }],
+        structuredContent: {
+          toolName: "visibility-test-default",
+          visibilityConfig: "default (both model and app)",
+          timestamp: new Date().toISOString(),
+        },
+      };
+    },
+  );
+
+  // Tool 2: App-only visibility (hidden from model)
+  registerAppTool(server,
+    "visibility-test-app-only",
+    {
+      title: "Visibility Test - App Only",
+      description: "Test app-only visibility (hidden from model)",
+      inputSchema: {},
+      _meta: {
+        ui: {
+          resourceUri: testbenchResourceUri,
+          visibility: ["app"],
+        },
+      },
+    },
+    async (): Promise<CallToolResult> => {
+      return {
+        content: [{ type: "text", text: "App-only tool called" }],
+        structuredContent: {
+          toolName: "visibility-test-app-only",
+          visibilityConfig: "app-only (hidden from model)",
+          timestamp: new Date().toISOString(),
+        },
+      };
+    },
+  );
+
+  // Tool 3: Model-only visibility (app cannot call)
+  registerAppTool(server,
+    "visibility-test-model-only",
+    {
+      title: "Visibility Test - Model Only",
+      description: "Test model-only visibility (app cannot call)",
+      inputSchema: {},
+      _meta: {
+        ui: {
+          resourceUri: testbenchResourceUri,
+          visibility: ["model"],
+        },
+      },
+    },
+    async (): Promise<CallToolResult> => {
+      return {
+        content: [{ type: "text", text: "Model-only tool called" }],
+        structuredContent: {
+          toolName: "visibility-test-model-only",
+          visibilityConfig: "model-only (app cannot call)",
+          timestamp: new Date().toISOString(),
+        },
+      };
+    },
+  );
+
+  // Tool 4: Long-running task for testing cancellation
+  registerAppTool(server,
+    "long-running-task",
+    {
+      title: "Long-Running Task",
+      description: "A long-running tool that can be cancelled to test tool cancellation functionality",
+      inputSchema: {} as any,
+      _meta: {
+        ui: {
+          resourceUri: testbenchResourceUri,
+        },
+      },
+    },
+    async (args?: any): Promise<CallToolResult> => {
+      const duration = args?.duration ?? 10000;
+      const startTime = Date.now();
+      const endTime = startTime + duration;
+
+      // Simulate long-running work
+      while (Date.now() < endTime) {
+        // Check every 100ms if we should stop
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+
+      return {
+        content: [{
+          type: "text",
+          text: `Long-running task completed after ${Date.now() - startTime}ms`,
+        }],
+        structuredContent: {
+          toolName: "long-running-task",
+          startTime: new Date(startTime).toISOString(),
+          endTime: new Date().toISOString(),
+          duration: Date.now() - startTime,
+        },
+      };
+    },
+  );
+
   // Permissions Test App (Camera & Microphone)
   const permissionsTestResourceUri = "ui://permissions-test/permissions-test-app.html";
 
@@ -116,6 +233,51 @@ export function createServer(): McpServer {
               permissions: {
                 camera: {},
                 microphone: {},
+              },
+            },
+          },
+        }],
+      };
+    },
+  );
+
+  // CSP Test App (Frame & Base URI Domains)
+  const cspTestResourceUri = "ui://csp-test/csp-test-app.html";
+
+  registerAppTool(server,
+    "csp-test",
+    {
+      title: "CSP Test (Frame & Base URI Domains)",
+      description: "Test Content Security Policy frameDomains and baseUriDomains restrictions",
+      inputSchema: {},
+      _meta: { [RESOURCE_URI_META_KEY]: cspTestResourceUri },
+    },
+    async (): Promise<CallToolResult> => {
+      return { content: [{ type: "text", text: "CSP test initialized" }] };
+    },
+  );
+
+  registerAppResource(server,
+    cspTestResourceUri,
+    cspTestResourceUri,
+    { mimeType: RESOURCE_MIME_TYPE },
+    async (): Promise<ReadResourceResult> => {
+      const html = await fs.readFile(path.join(DIST_DIR, "csp-test-app.html"), "utf-8");
+      return {
+        contents: [{
+          uri: cspTestResourceUri,
+          mimeType: RESOURCE_MIME_TYPE,
+          text: html,
+          _meta: {
+            ui: {
+              csp: {
+                frameDomains: [
+                  "https://www.youtube.com",
+                  "https://www.youtube-nocookie.com",
+                ],
+                baseUriDomains: [
+                  "https://cdn.jsdelivr.net",
+                ],
               },
             },
           },

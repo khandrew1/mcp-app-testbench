@@ -16,10 +16,11 @@
     "dist"
   ],
   "scripts": {
-    "build": "npm run build:mcp-app && npm run build:testbench && npm run build:permissions-test",
+    "build": "npm run build:mcp-app && npm run build:testbench && npm run build:permissions-test && npm run build:csp-test",
     "build:mcp-app": "tsc --noEmit && cross-env INPUT=mcp-app.html vite build",
     "build:testbench": "cross-env INPUT=testbench-app.html vite build",
     "build:permissions-test": "cross-env INPUT=permissions-test-app.html vite build",
+    "build:csp-test": "cross-env INPUT=csp-test-app.html vite build",
     "watch": "cross-env INPUT=mcp-app.html vite build --watch",
     "serve": "bun server.ts",
     "start": "cross-env NODE_ENV=development npm run build && npm run serve",

@@ -17,7 +17,7 @@ type LogEntry = {
     data: unknown;
 };
 
-type TabId = "requests" | "notifications" | "context";
+type TabId = "requests" | "notifications" | "context" | "visibility";
 
 function TestBenchApp() {
     const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -143,11 +143,18 @@ function TestBenchInner({ app, logs, clearLogs, hostContext }: TestBenchInnerPro
                 >
                     Context
                 </button>
+                <button
+                    className={`${styles.tab} ${activeTab === "visibility" ? styles.active : ""}`}
+                    onClick={() => setActiveTab("visibility")}
+                >
+                    Visibility
+                </button>
             </div>
 
             {activeTab === "requests" && <RequestsTab app={app} hostContext={hostContext} />}
             {activeTab === "notifications" && <NotificationsTab logs={logs} clearLogs={clearLogs} />}
             {activeTab === "context" && <ContextTab app={app} hostContext={hostContext} />}
+            {activeTab === "visibility" && <VisibilityTab app={app} />}
         </main>
     );
 }
@@ -167,8 +174,10 @@ function RequestsTab({ app, hostContext }: RequestsTabProps) {
             <SendLogSection app={app} />
             <OpenLinkSection app={app} />
             <DisplayModeSection app={app} hostContext={hostContext} />
+            <UpdateModelContextSection app={app} />
             <SizeChangedSection app={app} />
             <PermissionsSection />
+            <ToolCancellationSection app={app} />
         </div>
     );
 }
@@ -368,6 +377,135 @@ function DisplayModeSection({ app, hostContext }: { app: App; hostContext?: McpU
     );
 }
 
+function UpdateModelContextSection({ app }: { app: App }) {
+    const [selectedFood, setSelectedFood] = useState<string>("");
+    const [customFood, setCustomFood] = useState<string>("");
+    const [result, setResult] = useState<{ success: boolean; data: string } | null>(null);
+
+    const foods = [
+        "Pizza",
+        "Sushi",
+        "Tacos",
+        "Pasta",
+        "Burgers",
+        "Ramen",
+        "Salad",
+        "Custom...",
+    ];
+
+    const handleUpdateContext = async () => {
+        setResult(null);
+        const foodToSend = selectedFood === "Custom..." ? customFood : selectedFood;
+
+        if (!foodToSend) {
+            setResult({ success: false, data: "Please select or enter a food" });
+            return;
+        }
+
+        try {
+            await app.updateModelContext({
+                content: [{
+                    type: "text",
+                    text: `User's favorite food: ${foodToSend}`,
+                }],
+                structuredContent: {
+                    favoriteFood: foodToSend,
+                    timestamp: new Date().toISOString(),
+                    source: "testbench-app",
+                },
+            });
+
+            setResult({
+                success: true,
+                data: "Context updated successfully!",
+            });
+        } catch (e) {
+            setResult({ success: false, data: String(e) });
+        }
+    };
+
+    const handleClearContext = async () => {
+        setResult(null);
+        try {
+            await app.updateModelContext({
+                content: [{
+                    type: "text",
+                    text: "User has not selected a favorite food yet.",
+                }],
+                structuredContent: {
+                    favoriteFood: null,
+                    cleared: true,
+                },
+            });
+
+            setResult({
+                success: true,
+                data: "Context cleared!",
+            });
+            setSelectedFood("");
+            setCustomFood("");
+        } catch (e) {
+            setResult({ success: false, data: String(e) });
+        }
+    };
+
+    return (
+        <div className={styles.section}>
+            <h3>updateModelContext</h3>
+            <p style={{ fontSize: "12px", color: "#666", margin: "0.5rem 0" }}>
+                Update the host's model context with your favorite food. This context will be available in future turns.
+            </p>
+            <div className={styles.row}>
+                <select
+                    value={selectedFood}
+                    onChange={(e) => setSelectedFood(e.target.value)}
+                    style={{ flex: 1 }}
+                >
+                    <option value="">Select your favorite food...</option>
+                    {foods.map((food) => (
+                        <option key={food} value={food}>
+                            {food}
+                        </option>
+                    ))}
+                </select>
+            </div>
+            {selectedFood === "Custom..." && (
+                <div className={styles.row}>
+                    <input
+                        type="text"
+                        placeholder="Enter custom food"
+                        value={customFood}
+                        onChange={(e) => setCustomFood(e.target.value)}
+                        style={{ flex: 1 }}
+                    />
+                </div>
+            )}
+            <div className={styles.buttonRow}>
+                <button onClick={handleUpdateContext} disabled={!selectedFood && !customFood}>
+                    Update Context
+                </button>
+                <button onClick={handleClearContext} className={styles.secondary}>
+                    Clear Context
+                </button>
+            </div>
+            {result && (
+                <div className={`${styles.result} ${result.success ? styles.success : styles.error}`}>
+                    {result.data}
+                </div>
+            )}
+            <div style={{ fontSize: "11px", color: "#666", marginTop: "0.5rem", padding: "0.5rem", background: "#f9f9f9", borderRadius: "4px" }}>
+                <strong>Spec behavior (lines 982-1023):</strong>
+                <ul style={{ margin: "0.25rem 0 0 1.5rem", paddingLeft: 0 }}>
+                    <li>Context sent via <code>content</code> (for model) and <code>structuredContent</code> (app data)</li>
+                    <li>Each update overwrites previous context from this app</li>
+                    <li>Host MAY defer sending until next user message</li>
+                    <li>Host MAY dedupe identical updates</li>
+                </ul>
+            </div>
+        </div>
+    );
+}
+
 function SizeChangedSection({ app }: { app: App }) {
     const [width, setWidth] = useState("400");
     const [height, setHeight] = useState("300");
@@ -521,6 +659,74 @@ function PermissionsSection() {
                         {clipboardResult.data}
                     </div>
                 )}
+            </div>
+        </div>
+    );
+}
+
+function ToolCancellationSection({ app }: { app: App }) {
+    const [toolName, setToolName] = useState("long-running-task");
+    const [toolArgs, setToolArgs] = useState("{}");
+    const [result, setResult] = useState<{ success: boolean; data: string } | null>(null);
+    const [isRunning, setIsRunning] = useState(false);
+
+    const handleCall = async () => {
+        setIsRunning(true);
+        setResult(null);
+        try {
+            const args = JSON.parse(toolArgs);
+            const res = await app.callServerTool({ name: toolName, arguments: args });
+            setResult({ success: !res.isError, data: JSON.stringify(res, null, 2) });
+        } catch (e) {
+            setResult({ success: false, data: String(e) });
+        } finally {
+            setIsRunning(false);
+        }
+    };
+
+    return (
+        <div className={styles.section}>
+            <h3>Tool Cancellation Test</h3>
+            <p style={{ fontSize: "12px", color: "#666", margin: "0.5rem 0" }}>
+                Test tool cancellation by starting a long-running task and then cancelling it from the host (e.g., stop button in chat interface).
+                The <code>ontoolcancelled</code> handler will log the cancellation notification.
+            </p>
+            <div className={styles.row}>
+                <input
+                    type="text"
+                    placeholder="Tool name"
+                    value={toolName}
+                    onChange={(e) => setToolName(e.target.value)}
+                />
+            </div>
+            <div className={styles.row}>
+                <textarea
+                    placeholder='{"duration": 10000}'
+                    value={toolArgs}
+                    onChange={(e) => setToolArgs(e.target.value)}
+                />
+            </div>
+            <div className={styles.row}>
+                <button onClick={handleCall} disabled={isRunning}>
+                    {isRunning ? "Running... (Try cancelling from host)" : "Start Long-Running Task"}
+                </button>
+            </div>
+            {result && (
+                <div className={`${styles.result} ${result.success ? styles.success : styles.error}`}>
+                    <pre style={{ margin: 0, fontSize: "0.75rem", whiteSpace: "pre-wrap" }}>
+                        {result.data}
+                    </pre>
+                </div>
+            )}
+            <div style={{ fontSize: "11px", color: "#666", marginTop: "0.5rem", padding: "0.5rem", background: "#f9f9f9", borderRadius: "4px" }}>
+                <strong>Spec behavior (lines 10778-10790):</strong>
+                <ul style={{ margin: "0.25rem 0 0 1.5rem", paddingLeft: 0 }}>
+                    <li>Host MUST send <code>ui/notifications/tool-cancelled</code> when tool execution is cancelled</li>
+                    <li>Notification includes optional <code>reason</code> string</li>
+                    <li>Can be triggered by user action, sampling error, classifier intervention, etc.</li>
+                    <li>UI's <code>ontoolcancelled</code> handler receives the notification</li>
+                    <li>Check the <strong>Notifications</strong> tab to see cancellation events</li>
+                </ul>
             </div>
         </div>
     );
@@ -696,6 +902,223 @@ function ContextTab({ app, hostContext }: ContextTabProps) {
                 </div>
             )}
         </div>
+    );
+}
+
+// ============= VISIBILITY TAB =============
+
+interface VisibilityTabProps {
+    app: App;
+}
+
+function VisibilityTab({ app }: VisibilityTabProps) {
+    return (
+        <div className={styles.col}>
+            <div className={styles.section}>
+                <h3>Tool Visibility Testing</h3>
+                <p style={{ fontSize: "13px", color: "#666", margin: "0.5rem 0" }}>
+                    Test the visibility feature that controls which tools are accessible to the model vs. the app.
+                    The three test tools below demonstrate different visibility configurations.
+                </p>
+            </div>
+            <VisibilityTestSection app={app} />
+        </div>
+    );
+}
+
+interface TestState {
+    status: "idle" | "running" | "success" | "error";
+    data: string;
+}
+
+function VisibilityTestSection({ app }: { app: App }) {
+    const [defaultTest, setDefaultTest] = useState<TestState>({ status: "idle", data: "" });
+    const [appOnlyTest, setAppOnlyTest] = useState<TestState>({ status: "idle", data: "" });
+    const [modelOnlyTest, setModelOnlyTest] = useState<TestState>({ status: "idle", data: "" });
+
+    const callTool = async (toolName: string, setState: React.Dispatch<React.SetStateAction<TestState>>) => {
+        setState({ status: "running", data: "" });
+        try {
+            const res = await app.callServerTool({ name: toolName, arguments: {} });
+            if (res.isError) {
+                setState({
+                    status: "error",
+                    data: JSON.stringify(res, null, 2),
+                });
+            } else {
+                setState({
+                    status: "success",
+                    data: JSON.stringify(res, null, 2),
+                });
+            }
+        } catch (e) {
+            setState({
+                status: "error",
+                data: String(e),
+            });
+        }
+    };
+
+    return (
+        <>
+            {/* Test 1: Default Visibility */}
+            <div className={styles.section}>
+                <h3>
+                    1. Default Visibility
+                    <span className={`${styles.badge} ${styles.info}`} style={{ marginLeft: "0.5rem" }}>
+                        Success Expected ✓
+                    </span>
+                </h3>
+                <p style={{ fontSize: "12px", color: "#666", margin: "0.5rem 0 1rem 0" }}>
+                    Tool should be callable by both model and app. Default behavior when visibility is omitted.
+                </p>
+                <div className={styles.row}>
+                    <button onClick={() => callTool("visibility-test-default", setDefaultTest)}>
+                        Call visibility-test-default
+                    </button>
+                    {defaultTest.status !== "idle" && (
+                        <span
+                            className={`${styles.badge} ${
+                                defaultTest.status === "running"
+                                    ? styles.info
+                                    : defaultTest.status === "success"
+                                    ? styles.success
+                                    : styles.error
+                            }`}
+                        >
+                            {defaultTest.status === "running"
+                                ? "Running..."
+                                : defaultTest.status === "success"
+                                ? "Success"
+                                : "Error"}
+                        </span>
+                    )}
+                </div>
+                {defaultTest.data && (
+                    <div
+                        className={`${styles.result} ${
+                            defaultTest.status === "success" ? styles.success : styles.error
+                        }`}
+                    >
+                        <pre style={{ margin: 0, fontSize: "11px", overflow: "auto" }}>{defaultTest.data}</pre>
+                    </div>
+                )}
+            </div>
+
+            {/* Test 2: App-Only Visibility */}
+            <div className={styles.section}>
+                <h3>
+                    2. App-Only Visibility
+                    <span className={`${styles.badge} ${styles.info}`} style={{ marginLeft: "0.5rem" }}>
+                        Success Expected ✓
+                    </span>
+                </h3>
+                <p style={{ fontSize: "12px", color: "#666", margin: "0.5rem 0 1rem 0" }}>
+                    Tool is hidden from model but callable by app. Used for UI-only interactions like refresh buttons.
+                    Config: <code style={{ background: "#f0f0f0", padding: "2px 4px", borderRadius: "3px" }}>visibility: ["app"]</code>
+                </p>
+                <div className={styles.row}>
+                    <button onClick={() => callTool("visibility-test-app-only", setAppOnlyTest)}>
+                        Call visibility-test-app-only
+                    </button>
+                    {appOnlyTest.status !== "idle" && (
+                        <span
+                            className={`${styles.badge} ${
+                                appOnlyTest.status === "running"
+                                    ? styles.info
+                                    : appOnlyTest.status === "success"
+                                    ? styles.success
+                                    : styles.error
+                            }`}
+                        >
+                            {appOnlyTest.status === "running"
+                                ? "Running..."
+                                : appOnlyTest.status === "success"
+                                ? "Success"
+                                : "Error"}
+                        </span>
+                    )}
+                </div>
+                {appOnlyTest.data && (
+                    <div
+                        className={`${styles.result} ${
+                            appOnlyTest.status === "success" ? styles.success : styles.error
+                        }`}
+                    >
+                        <pre style={{ margin: 0, fontSize: "11px", overflow: "auto" }}>{appOnlyTest.data}</pre>
+                    </div>
+                )}
+            </div>
+
+            {/* Test 3: Model-Only Visibility */}
+            <div className={styles.section}>
+                <h3>
+                    3. Model-Only Visibility
+                    <span className={`${styles.badge} ${styles.error}`} style={{ marginLeft: "0.5rem" }}>
+                        Error Expected ✗
+                    </span>
+                </h3>
+                <p style={{ fontSize: "12px", color: "#666", margin: "0.5rem 0 1rem 0" }}>
+                    Tool is visible to model but app cannot call it. Host should reject this call.
+                    Config: <code style={{ background: "#f0f0f0", padding: "2px 4px", borderRadius: "3px" }}>visibility: ["model"]</code>
+                </p>
+                <div className={styles.row}>
+                    <button onClick={() => callTool("visibility-test-model-only", setModelOnlyTest)}>
+                        Call visibility-test-model-only
+                    </button>
+                    {modelOnlyTest.status !== "idle" && (
+                        <span
+                            className={`${styles.badge} ${
+                                modelOnlyTest.status === "running"
+                                    ? styles.info
+                                    : modelOnlyTest.status === "error"
+                                    ? styles.success // Error is expected, so show as success
+                                    : styles.error // Success would be unexpected
+                            }`}
+                        >
+                            {modelOnlyTest.status === "running"
+                                ? "Running..."
+                                : modelOnlyTest.status === "error"
+                                ? "Rejected (Expected)"
+                                : "Unexpected Success"}
+                        </span>
+                    )}
+                </div>
+                {modelOnlyTest.data && (
+                    <div
+                        className={`${styles.result} ${
+                            modelOnlyTest.status === "error" ? styles.success : styles.error
+                        }`}
+                    >
+                        <pre style={{ margin: 0, fontSize: "11px", overflow: "auto" }}>{modelOnlyTest.data}</pre>
+                    </div>
+                )}
+            </div>
+
+            {/* Documentation Section */}
+            <div className={styles.section}>
+                <h3>Model-Side Testing (Manual Verification)</h3>
+                <div style={{ fontSize: "12px", color: "#666", lineHeight: "1.6" }}>
+                    <p><strong>Note:</strong> The app cannot query tools/list directly, so model-side behavior must be verified manually.</p>
+
+                    <p><strong>Expected Host Behavior:</strong></p>
+                    <ul style={{ marginLeft: "1.5rem" }}>
+                        <li>Model's tool list should include <code>visibility-test-default</code> and <code>visibility-test-model-only</code></li>
+                        <li>Model's tool list should NOT include <code>visibility-test-app-only</code> (hidden from model)</li>
+                        <li>Model can successfully call <code>visibility-test-default</code> and <code>visibility-test-model-only</code></li>
+                    </ul>
+
+                    <p><strong>Spec Reference (SEP-1865 lines 314-393):</strong></p>
+                    <ul style={{ marginLeft: "1.5rem" }}>
+                        <li><code>visibility</code> defaults to <code>["model", "app"]</code> if omitted</li>
+                        <li><code>"model"</code>: Tool visible to and callable by the agent</li>
+                        <li><code>"app"</code>: Tool callable by the app from same server connection only</li>
+                        <li>Host MUST NOT include tools without <code>"model"</code> in agent's tool list</li>
+                        <li>Host MUST reject tools/call from apps for tools without <code>"app"</code> in visibility</li>
+                    </ul>
+                </div>
+            </div>
+        </>
     );
 }
 
