@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
 import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
 import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE, RESOURCE_URI_META_KEY } from "@modelcontextprotocol/ext-apps/server";
 import { createMcpHandler } from 'agents/mcp';
@@ -174,12 +175,12 @@ export function createServer(env: AssetsEnv): McpServer {
     },
   );
 
-  // Tool 4: Long-running task for testing cancellation
+  // Tool 4: Tool that never completes (for testing tool-cancelled notification)
   registerAppTool(server,
-    "long-running-task",
+    "never-completing-tool",
     {
-      title: "Long-Running Task",
-      description: "A long-running tool that can be cancelled to test tool cancellation functionality",
+      title: "Never-Completing Tool",
+      description: "A tool that hangs forever - used to test tool-cancelled notification. The host should send a tool-cancelled notification when this tool is cancelled.",
       inputSchema: {} as any,
       _meta: {
         ui: {
@@ -187,29 +188,11 @@ export function createServer(env: AssetsEnv): McpServer {
         },
       },
     },
-    async (args?: any): Promise<CallToolResult> => {
-      const duration = args?.duration ?? 10000;
-      const startTime = Date.now();
-      const endTime = startTime + duration;
-
-      // Simulate long-running work
-      while (Date.now() < endTime) {
-        // Check every 100ms if we should stop
-        await new Promise((resolve) => setTimeout(resolve, 100));
+    async (): Promise<CallToolResult> => {
+      // Infinite loop that never resolves - keeps the promise pending forever
+      while (true) {
+        await new Promise(resolve => setTimeout(resolve, 60000)); // Sleep 60s, repeat forever
       }
-
-      return {
-        content: [{
-          type: "text",
-          text: `Long-running task completed after ${Date.now() - startTime}ms`,
-        }],
-        structuredContent: {
-          toolName: "long-running-task",
-          startTime: new Date(startTime).toISOString(),
-          endTime: new Date().toISOString(),
-          duration: Date.now() - startTime,
-        },
-      };
     },
   );
 
@@ -294,6 +277,149 @@ export function createServer(env: AssetsEnv): McpServer {
             },
           },
         }],
+      };
+    },
+  );
+
+  // Multi-Tool Dashboard
+  const dashboardResourceUri = "ui://dashboard/multi-tool-app.html";
+
+  const quotes = [
+    { text: "The only way to do great work is to love what you do.", author: "Steve Jobs" },
+    { text: "Simplicity is the ultimate sophistication.", author: "Leonardo da Vinci" },
+    { text: "Talk is cheap. Show me the code.", author: "Linus Torvalds" },
+    { text: "First, solve the problem. Then, write the code.", author: "John Johnson" },
+  ];
+
+  registerAppTool(server,
+    "dashboard-weather",
+    {
+      title: "Dashboard: Weather",
+      description: "Returns mock weather data for the multi-tool dashboard.",
+      inputSchema: {},
+      _meta: { [RESOURCE_URI_META_KEY]: dashboardResourceUri },
+    },
+    async (): Promise<CallToolResult> => {
+      return {
+        content: [{ type: "text", text: "Weather data retrieved" }],
+        structuredContent: {
+          type: "weather",
+          data: {
+            temperature: Math.round(60 + Math.random() * 30),
+            condition: ["Sunny", "Cloudy", "Rainy", "Partly Cloudy"][Math.floor(Math.random() * 4)],
+            location: "San Francisco, CA",
+          },
+        },
+      };
+    },
+  );
+
+  registerAppTool(server,
+    "dashboard-stats",
+    {
+      title: "Dashboard: Stats",
+      description: "Returns mock usage stats for the multi-tool dashboard.",
+      inputSchema: {},
+      _meta: { [RESOURCE_URI_META_KEY]: dashboardResourceUri },
+    },
+    async (): Promise<CallToolResult> => {
+      return {
+        content: [{ type: "text", text: "Stats data retrieved" }],
+        structuredContent: {
+          type: "stats",
+          data: {
+            activeUsers: Math.round(100 + Math.random() * 900),
+            requestsToday: Math.round(5000 + Math.random() * 15000),
+            uptime: "99.97%",
+          },
+        },
+      };
+    },
+  );
+
+  registerAppTool(server,
+    "dashboard-quote",
+    {
+      title: "Dashboard: Quote",
+      description: "Returns a random quote for the multi-tool dashboard.",
+      inputSchema: {},
+      _meta: { [RESOURCE_URI_META_KEY]: dashboardResourceUri },
+    },
+    async (): Promise<CallToolResult> => {
+      const quote = quotes[Math.floor(Math.random() * quotes.length)];
+      return {
+        content: [{ type: "text", text: `"${quote.text}" — ${quote.author}` }],
+        structuredContent: {
+          type: "quote",
+          data: quote,
+        },
+      };
+    },
+  );
+
+  registerAppResource(server,
+    dashboardResourceUri,
+    dashboardResourceUri,
+    { mimeType: RESOURCE_MIME_TYPE },
+    async (): Promise<ReadResourceResult> => {
+      const html = await fetchHtmlFromAssets(env, "multi-tool-app.html");
+      return {
+        contents: [{ uri: dashboardResourceUri, mimeType: RESOURCE_MIME_TYPE, text: html }],
+      };
+    },
+  );
+
+  // ─── window.openai API Testbench ─────────────────────────────────
+  const openaiApiResourceUri = "ui://openai-api/openai-api-app.html";
+
+  registerAppTool(server,
+    "openai-api-testbench",
+    {
+      title: "window.openai API Testbench",
+      description: "Standalone testbench for testing the ChatGPT-specific window.openai API surface",
+      inputSchema: {},
+      _meta: { [RESOURCE_URI_META_KEY]: openaiApiResourceUri },
+    },
+    async (): Promise<CallToolResult> => {
+      return { content: [{ type: "text", text: "window.openai API testbench initialized" }] };
+    },
+  );
+
+  registerAppResource(server,
+    openaiApiResourceUri,
+    openaiApiResourceUri,
+    { mimeType: RESOURCE_MIME_TYPE },
+    async (): Promise<ReadResourceResult> => {
+      const html = await fetchHtmlFromAssets(env, "openai-api-app.html");
+      return {
+        contents: [{ uri: openaiApiResourceUri, mimeType: RESOURCE_MIME_TYPE, text: html }],
+      };
+    },
+  );
+
+  // Echo tool scoped to the openai-api testbench (for testing callTool)
+  registerAppTool(server,
+    "openai-api-echo",
+    {
+      title: "OpenAI API Echo",
+      description: "Simple echo tool for testing callTool() from the window.openai testbench",
+      inputSchema: {
+        message: z.string().describe("Message to echo back"),
+      },
+      _meta: {
+        ui: {
+          resourceUri: openaiApiResourceUri,
+        },
+      },
+    },
+    async (_args: { message: string }): Promise<CallToolResult> => {
+      return {
+        content: [{ type: "text", text: `Echo: ${_args.message}` }],
+        structuredContent: {
+          toolName: "openai-api-echo",
+          echo: _args.message,
+          timestamp: new Date().toISOString(),
+        },
       };
     },
   );

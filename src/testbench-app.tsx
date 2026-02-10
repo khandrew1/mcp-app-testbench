@@ -7,6 +7,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { StrictMode, useCallback, useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import styles from "./testbench-app.module.css";
+import { useOpenAI, useRequestModal, useRequestClose } from "./hooks/use-openai";
 
 const IMPLEMENTATION = { name: "MCP App Test Bench", version: "1.0.0" };
 
@@ -19,10 +20,17 @@ type LogEntry = {
 
 type TabId = "requests" | "notifications" | "context" | "visibility";
 
+type CancellationInfo = {
+    cancelled: boolean;
+    reason?: string;
+    timestamp?: string;
+};
+
 function TestBenchApp() {
     const [logs, setLogs] = useState<LogEntry[]>([]);
     const [toolResult, setToolResult] = useState<CallToolResult | null>(null);
     const [hostContext, setHostContext] = useState<McpUiHostContext | undefined>();
+    const [cancellationInfo, setCancellationInfo] = useState<CancellationInfo | null>(null);
     const logIdRef = useRef(0);
 
     const addLog = useCallback((method: string, data: unknown) => {
@@ -55,6 +63,11 @@ function TestBenchApp() {
             };
             app.ontoolcancelled = async (params) => {
                 addLog("tool-cancelled", params);
+                setCancellationInfo({
+                    cancelled: true,
+                    reason: (params as { reason?: string })?.reason,
+                    timestamp: new Date().toLocaleTimeString(),
+                });
             };
             app.onhostcontextchanged = (params) => {
                 addLog("host-context-changed", params);
@@ -102,6 +115,7 @@ function TestBenchApp() {
             clearLogs={() => setLogs([])}
             hostContext={hostContext}
             toolResult={toolResult}
+            cancellationInfo={cancellationInfo}
         />
     );
 }
@@ -112,9 +126,10 @@ interface TestBenchInnerProps {
     clearLogs: () => void;
     hostContext?: McpUiHostContext;
     toolResult: CallToolResult | null;
+    cancellationInfo: CancellationInfo | null;
 }
 
-function TestBenchInner({ app, logs, clearLogs, hostContext }: TestBenchInnerProps) {
+function TestBenchInner({ app, logs, clearLogs, hostContext, cancellationInfo }: TestBenchInnerProps) {
     const [activeTab, setActiveTab] = useState<TabId>("requests");
 
     return (
@@ -151,7 +166,7 @@ function TestBenchInner({ app, logs, clearLogs, hostContext }: TestBenchInnerPro
                 </button>
             </div>
 
-            {activeTab === "requests" && <RequestsTab app={app} hostContext={hostContext} />}
+            {activeTab === "requests" && <RequestsTab app={app} hostContext={hostContext} cancellationInfo={cancellationInfo} />}
             {activeTab === "notifications" && <NotificationsTab logs={logs} clearLogs={clearLogs} />}
             {activeTab === "context" && <ContextTab app={app} hostContext={hostContext} />}
             {activeTab === "visibility" && <VisibilityTab app={app} />}
@@ -164,9 +179,10 @@ function TestBenchInner({ app, logs, clearLogs, hostContext }: TestBenchInnerPro
 interface RequestsTabProps {
     app: App;
     hostContext?: McpUiHostContext;
+    cancellationInfo: CancellationInfo | null;
 }
 
-function RequestsTab({ app, hostContext }: RequestsTabProps) {
+function RequestsTab({ app, hostContext, cancellationInfo }: RequestsTabProps) {
     return (
         <div className={styles.col}>
             <CallToolSection app={app} />
@@ -177,7 +193,12 @@ function RequestsTab({ app, hostContext }: RequestsTabProps) {
             <UpdateModelContextSection app={app} />
             <SizeChangedSection app={app} />
             <PermissionsSection />
-            <ToolCancellationSection app={app} />
+            <ToolCancellationSection
+                app={app}
+                cancellationInfo={cancellationInfo}
+            />
+            <WindowOpenAISection />
+            <ModalSection />
         </div>
     );
 }
@@ -664,9 +685,12 @@ function PermissionsSection() {
     );
 }
 
-function ToolCancellationSection({ app }: { app: App }) {
-    const [toolName, setToolName] = useState("long-running-task");
-    const [toolArgs, setToolArgs] = useState("{}");
+interface ToolCancellationSectionProps {
+    app: App;
+    cancellationInfo: { cancelled: boolean; reason?: string; timestamp?: string } | null;
+}
+
+function ToolCancellationSection({ app, cancellationInfo }: ToolCancellationSectionProps) {
     const [result, setResult] = useState<{ success: boolean; data: string } | null>(null);
     const [isRunning, setIsRunning] = useState(false);
 
@@ -674,8 +698,7 @@ function ToolCancellationSection({ app }: { app: App }) {
         setIsRunning(true);
         setResult(null);
         try {
-            const args = JSON.parse(toolArgs);
-            const res = await app.callServerTool({ name: toolName, arguments: args });
+            const res = await app.callServerTool({ name: "never-completing-tool", arguments: {} });
             setResult({ success: !res.isError, data: JSON.stringify(res, null, 2) });
         } catch (e) {
             setResult({ success: false, data: String(e) });
@@ -684,31 +707,236 @@ function ToolCancellationSection({ app }: { app: App }) {
         }
     };
 
+    const handleReset = () => {
+        setResult(null);
+        setIsRunning(false);
+    };
+
     return (
         <div className={styles.section}>
             <h3>Tool Cancellation Test</h3>
             <p style={{ fontSize: "12px", color: "#666", margin: "0.5rem 0" }}>
-                Test tool cancellation by starting a long-running task and then cancelling it from the host (e.g., stop button in chat interface).
-                The <code>ontoolcancelled</code> handler will log the cancellation notification.
+                This tool <strong>hangs forever</strong> (infinite loop). The host should send a <code>tool-cancelled</code> notification when the tool does not complete.
             </p>
+
+            {/* Cancellation Banner */}
+            {cancellationInfo?.cancelled && (
+                <div style={{
+                    background: "linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)",
+                    border: "2px solid #f59e0b",
+                    borderRadius: "8px",
+                    padding: "1rem",
+                    marginBottom: "1rem",
+                }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.5rem" }}>
+                        <span style={{ fontSize: "1.5rem" }}>✓</span>
+                        <strong style={{ fontSize: "1rem", color: "#92400e" }}>Tool Cancelled Notification Received!</strong>
+                    </div>
+                    <div style={{ fontSize: "0.875rem", color: "#78350f" }}>
+                        <p style={{ margin: "0 0 0.5rem 0" }}>
+                            The host sent a <code style={{ background: "#fcd34d", padding: "2px 4px", borderRadius: "3px" }}>tool-cancelled</code> notification.
+                        </p>
+                        {cancellationInfo.reason && (
+                            <p style={{ margin: "0 0 0.5rem 0" }}>
+                                <strong>Reason:</strong> {cancellationInfo.reason}
+                            </p>
+                        )}
+                        {cancellationInfo.timestamp && (
+                            <p style={{ margin: 0, fontSize: "0.75rem", color: "#a16207" }}>
+                                Received at: {cancellationInfo.timestamp}
+                            </p>
+                        )}
+                    </div>
+                </div>
+            )}
+
+            <div className={styles.row}>
+                <button
+                    onClick={handleCall}
+                    disabled={isRunning}
+                >
+                    {isRunning ? "Running... (will hang forever)" : "Call Never-Completing Tool"}
+                </button>
+                {(result || cancellationInfo?.cancelled) && (
+                    <button onClick={handleReset} className={styles.secondary}>
+                        Reset
+                    </button>
+                )}
+            </div>
+
+            {result && (
+                <div className={`${styles.result} ${result.success ? styles.success : styles.error}`}>
+                    <pre style={{ margin: 0, fontSize: "0.75rem", whiteSpace: "pre-wrap" }}>
+                        {result.data}
+                    </pre>
+                </div>
+            )}
+
+            <div style={{ fontSize: "11px", color: "#666", marginTop: "0.5rem", padding: "0.5rem", background: "#f9f9f9", borderRadius: "4px" }}>
+                <strong>Spec behavior:</strong>
+                <ul style={{ margin: "0.25rem 0 0 1.5rem", paddingLeft: 0 }}>
+                    <li>Host MUST send <code>ui/notifications/tool-cancelled</code> when tool execution does not complete</li>
+                    <li>Notification includes optional <code>reason</code> string</li>
+                    <li>Can be triggered by tool failure, user cancellation, sampling error, etc.</li>
+                    <li>The yellow banner above appears when <code>ontoolcancelled</code> is received</li>
+                </ul>
+            </div>
+        </div>
+    );
+}
+
+// ============= WINDOW.OPENAI SECTIONS =============
+
+function WindowOpenAISection() {
+    const openai = useOpenAI();
+    const available = openai !== undefined;
+
+    const capabilities = available
+        ? Object.keys(openai).filter((k) => typeof (openai as Record<string, unknown>)[k] === "function")
+        : [];
+
+    const contextKeys = available
+        ? Object.keys(openai).filter((k) => typeof (openai as Record<string, unknown>)[k] !== "function")
+        : [];
+
+    return (
+        <div className={styles.section}>
+            <h3>window.openai</h3>
+            <div style={{ fontSize: "0.75rem", color: "#6b7280", marginBottom: "0.5rem" }}>
+                Status:{" "}
+                <span
+                    className={`${styles.badge} ${available ? styles.connected : styles.error}`}
+                    style={{ marginLeft: "0.25rem" }}
+                >
+                    {available ? "Available" : "Not Available"}
+                </span>
+            </div>
+            {available && (
+                <>
+                    <div style={{ fontSize: "11px", marginBottom: "0.5rem" }}>
+                        <strong>Runtime APIs:</strong>{" "}
+                        {capabilities.length > 0
+                            ? capabilities.map((c) => <code key={c} style={{ background: "#f0f0f0", padding: "1px 4px", borderRadius: "3px", marginRight: "4px" }}>{c}</code>)
+                            : "none"}
+                    </div>
+                    <div style={{ fontSize: "11px" }}>
+                        <strong>Context:</strong>{" "}
+                        {contextKeys.length > 0
+                            ? contextKeys.map((c) => (
+                                  <span key={c} style={{ marginRight: "8px" }}>
+                                      <code style={{ background: "#f0f0f0", padding: "1px 4px", borderRadius: "3px" }}>{c}</code>
+                                      {" = "}
+                                      <span style={{ color: "#666" }}>
+                                          {JSON.stringify((openai as Record<string, unknown>)[c])?.slice(0, 50)}
+                                      </span>
+                                  </span>
+                              ))
+                            : "none"}
+                    </div>
+                </>
+            )}
+            <div style={{ fontSize: "11px", color: "#666", marginTop: "0.5rem", padding: "0.5rem", background: "#f9f9f9", borderRadius: "4px" }}>
+                <strong>Note:</strong> <code>window.openai</code> is a ChatGPT-specific API. It will be <code>undefined</code> in non-ChatGPT MCP Apps hosts.
+            </div>
+        </div>
+    );
+}
+
+function ModalSection() {
+    const { requestModal, supported: modalSupported } = useRequestModal();
+    const { requestClose, supported: closeSupported } = useRequestClose();
+    const [templateUri, setTemplateUri] = useState("");
+    const [paramsJson, setParamsJson] = useState("{}");
+    const [result, setResult] = useState<{ success: boolean; data: string } | null>(null);
+
+    const handleRequestModal = async (opts: { withTemplate: boolean }) => {
+        setResult(null);
+        try {
+            const params: Record<string, unknown> = {};
+            if (opts.withTemplate && templateUri) {
+                params.template = templateUri;
+            }
+            try {
+                const parsed = JSON.parse(paramsJson);
+                if (Object.keys(parsed).length > 0) {
+                    params.params = parsed;
+                }
+            } catch {
+                // ignore invalid JSON for params
+            }
+            const res = await requestModal(params);
+            setResult({
+                success: true,
+                data: res !== undefined ? JSON.stringify(res, null, 2) : "Modal opened (no return value)",
+            });
+        } catch (e) {
+            setResult({ success: false, data: String(e) });
+        }
+    };
+
+    const handleRequestClose = async () => {
+        setResult(null);
+        try {
+            await requestClose();
+            setResult({ success: true, data: "Close requested" });
+        } catch (e) {
+            setResult({ success: false, data: String(e) });
+        }
+    };
+
+    return (
+        <div className={styles.section}>
+            <h3>
+                requestModal / requestClose
+                <span
+                    className={`${styles.badge} ${modalSupported ? styles.connected : styles.info}`}
+                    style={{ marginLeft: "0.5rem", fontSize: "0.65rem" }}
+                >
+                    {modalSupported ? "Supported" : "Not Available"}
+                </span>
+            </h3>
+            <p style={{ fontSize: "12px", color: "#666", margin: "0.5rem 0" }}>
+                Opens a host-controlled modal via <code>window.openai.requestModal</code>.
+                Optionally pass a registered template URI to show a different UI in the modal.
+            </p>
+
             <div className={styles.row}>
                 <input
                     type="text"
-                    placeholder="Tool name"
-                    value={toolName}
-                    onChange={(e) => setToolName(e.target.value)}
+                    placeholder="Template URI (optional, e.g. ui://widget/detail.html)"
+                    value={templateUri}
+                    onChange={(e) => setTemplateUri(e.target.value)}
+                    style={{ flex: 1 }}
                 />
             </div>
             <div className={styles.row}>
                 <textarea
-                    placeholder='{"duration": 10000}'
-                    value={toolArgs}
-                    onChange={(e) => setToolArgs(e.target.value)}
+                    placeholder='Params JSON (optional, e.g. {"itemId": "123"})'
+                    value={paramsJson}
+                    onChange={(e) => setParamsJson(e.target.value)}
+                    rows={2}
+                    style={{ flex: 1 }}
                 />
             </div>
-            <div className={styles.row}>
-                <button onClick={handleCall} disabled={isRunning}>
-                    {isRunning ? "Running... (Try cancelling from host)" : "Start Long-Running Task"}
+            <div className={styles.buttonRow}>
+                <button
+                    onClick={() => handleRequestModal({ withTemplate: false })}
+                    disabled={!modalSupported}
+                >
+                    Open Modal
+                </button>
+                <button
+                    onClick={() => handleRequestModal({ withTemplate: true })}
+                    disabled={!modalSupported || !templateUri}
+                >
+                    Open Modal (with template)
+                </button>
+                <button
+                    onClick={handleRequestClose}
+                    disabled={!closeSupported}
+                    className={styles.secondary}
+                >
+                    Request Close
                 </button>
             </div>
             {result && (
@@ -719,13 +947,13 @@ function ToolCancellationSection({ app }: { app: App }) {
                 </div>
             )}
             <div style={{ fontSize: "11px", color: "#666", marginTop: "0.5rem", padding: "0.5rem", background: "#f9f9f9", borderRadius: "4px" }}>
-                <strong>Spec behavior (lines 10778-10790):</strong>
+                <strong>ChatGPT Extension:</strong>
                 <ul style={{ margin: "0.25rem 0 0 1.5rem", paddingLeft: 0 }}>
-                    <li>Host MUST send <code>ui/notifications/tool-cancelled</code> when tool execution is cancelled</li>
-                    <li>Notification includes optional <code>reason</code> string</li>
-                    <li>Can be triggered by user action, sampling error, classifier intervention, etc.</li>
-                    <li>UI's <code>ontoolcancelled</code> handler receives the notification</li>
-                    <li>Check the <strong>Notifications</strong> tab to see cancellation events</li>
+                    <li><code>requestModal({"{}"})</code> — opens modal with current widget</li>
+                    <li><code>requestModal({"{ template }"})</code> — opens modal with a different registered template</li>
+                    <li><code>requestModal({"{ params }"})</code> — passes data to the modal instance</li>
+                    <li><code>requestClose()</code> — asks the host to close the current widget</li>
+                    <li>Only available in ChatGPT; <code>window.openai</code> is <code>undefined</code> elsewhere</li>
                 </ul>
             </div>
         </div>
